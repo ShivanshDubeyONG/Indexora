@@ -1,10 +1,30 @@
 import React, { useState } from 'react';
-import { BenchmarkMetric } from '../types';
 import { TrendingUp, HardDrive, Info } from 'lucide-react';
+import { fixed, isMetric, percent } from '../format';
+
+/** What the chart reads. Sweep metrics and SIFT evidence rows both fit; a null metric is not plotted. */
+export interface ChartMetric {
+  index_name: string | null;
+  label?: string;
+  recall_at_k: number | null;
+  median_latency_ms: number | null;
+  qps: number | null;
+  memory_kb: number | null;
+}
 
 interface ParetoChartProps {
-  metrics: BenchmarkMetric[];
+  metrics: ChartMetric[];
 }
+
+interface Point {
+  key: string;
+  m: ChartMetric;
+  recall: number;
+  latency: number;
+}
+
+const nameOf = (m: ChartMetric) => m.label ?? m.index_name ?? 'Unavailable';
+const memoryOf = (m: ChartMetric) => (isMetric(m.memory_kb) && m.memory_kb > 0 ? m.memory_kb : null);
 
 const INDEX_COLORS: Record<string, string> = {
   'Exact BLAS': '#3B82F6', // Blue
@@ -15,9 +35,17 @@ const INDEX_COLORS: Record<string, string> = {
 };
 
 export const ParetoChart: React.FC<ParetoChartProps> = ({ metrics }) => {
-  const [hoveredPoint, setHoveredPoint] = useState<BenchmarkMetric | null>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   if (!metrics || metrics.length === 0) return null;
+
+  const points: Point[] = [];
+  metrics.forEach((m, i) => {
+    if (isMetric(m.recall_at_k) && isMetric(m.median_latency_ms)) {
+      points.push({ key: `${m.index_name ?? 'index'}-${i}`, m, recall: m.recall_at_k, latency: m.median_latency_ms });
+    }
+  });
+  const hovered = points.find((p) => p.key === hoveredKey) ?? null;
 
   // Chart dimensions
   const width = 580;
@@ -28,8 +56,8 @@ export const ParetoChart: React.FC<ParetoChartProps> = ({ metrics }) => {
   const padBottom = 40;
 
   // Compute domains
-  const maxLatency = Math.max(...metrics.map((m) => m.median_latency_ms), 0.5) * 1.25;
-  const minRecall = Math.min(...metrics.map((m) => m.recall_at_k), 0.5);
+  const maxLatency = Math.max(...points.map((p) => p.latency), 0.5) * 1.25;
+  const minRecall = Math.min(...points.map((p) => p.recall), 0.5);
 
   const scaleX = (recall: number) => {
     return padLeft + ((recall - minRecall) / (1.0 - minRecall || 1)) * (width - padLeft - padRight);
@@ -39,8 +67,11 @@ export const ParetoChart: React.FC<ParetoChartProps> = ({ metrics }) => {
     return height - padBottom - (lat / maxLatency) * (height - padTop - padBottom);
   };
 
-  // Find baseline memory (Exact BLAS or first index)
-  const baselineMem = metrics.find((m) => m.index_name.includes('Exact'))?.memory_kb || metrics[0]?.memory_kb || 1;
+  // Memory bars are relative to the first exact index with a measured size, else the first measured size
+  const baseline =
+    metrics.find((m) => (m.index_name ?? '').toLowerCase().includes('exact') && memoryOf(m) !== null) ??
+    metrics.find((m) => memoryOf(m) !== null);
+  const baselineMem = baseline ? memoryOf(baseline) : null;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -83,14 +114,14 @@ export const ParetoChart: React.FC<ParetoChartProps> = ({ metrics }) => {
             </text>
 
             {/* Scatter points */}
-            {metrics.map((m) => {
-              const cx = scaleX(m.recall_at_k);
-              const cy = scaleY(m.median_latency_ms);
-              const color = INDEX_COLORS[m.index_name] || '#3B82F6';
-              const isHovered = hoveredPoint?.index_name === m.index_name;
+            {points.map(({ key, m, recall, latency }) => {
+              const cx = scaleX(recall);
+              const cy = scaleY(latency);
+              const color = INDEX_COLORS[m.index_name ?? ''] || '#3B82F6';
+              const isHovered = hoveredKey === key;
 
               return (
-                <g key={m.index_name} className="cursor-pointer transition-all" onMouseEnter={() => setHoveredPoint(m)} onMouseLeave={() => setHoveredPoint(null)}>
+                <g key={key} className="cursor-pointer transition-all" onMouseEnter={() => setHoveredKey(key)} onMouseLeave={() => setHoveredKey(null)}>
                   {/* Subtle target crosshair on hover */}
                   {isHovered && (
                     <>
@@ -125,12 +156,17 @@ export const ParetoChart: React.FC<ParetoChartProps> = ({ metrics }) => {
         </div>
 
         {/* Hover detail callout */}
-        {hoveredPoint ? (
+        {points.length < metrics.length && (
+          <div className="text-[11px] text-graphite-muted text-center font-mono">
+            {metrics.length - points.length} of {metrics.length} not plotted: recall or latency Unavailable.
+          </div>
+        )}
+        {hovered ? (
           <div className="p-2.5 rounded-lg bg-surface-subtle border border-border flex items-center justify-between text-xs font-mono">
-            <span className="font-bold text-graphite-dark">{hoveredPoint.index_name}</span>
-            <span className="text-accent font-semibold">Recall: {(hoveredPoint.recall_at_k * 100).toFixed(1)}%</span>
-            <span className="text-graphite">p50: {hoveredPoint.median_latency_ms.toFixed(3)}ms</span>
-            <span className="text-emerald-500 font-bold">{hoveredPoint.qps.toFixed(0)} QPS</span>
+            <span className="font-bold text-graphite-dark">{nameOf(hovered.m)}</span>
+            <span className="text-accent font-semibold">Recall: {percent(hovered.m.recall_at_k)}</span>
+            <span className="text-graphite">p50: {fixed(hovered.m.median_latency_ms, 3, 'ms')}</span>
+            <span className="text-emerald-500 font-bold">{fixed(hovered.m.qps, 0, ' QPS')}</span>
           </div>
         ) : (
           <div className="text-[11px] text-graphite-muted text-center font-mono">
@@ -148,28 +184,30 @@ export const ParetoChart: React.FC<ParetoChartProps> = ({ metrics }) => {
               Memory Allocation & Compression
             </h3>
           </div>
-          <span className="text-[10px] font-mono text-emerald-500 font-semibold">IVF-PQ 20.8x Compression</span>
+          <span className="text-[10px] font-mono text-graphite-muted">Relative to the exact index</span>
         </div>
 
         <div className="space-y-3.5 pt-1">
-          {metrics.map((m) => {
-            const ratio = ((m.memory_kb / baselineMem) * 100).toFixed(1);
-            const isCompressed = m.index_name.includes('PQ');
-            const color = INDEX_COLORS[m.index_name] || '#3B82F6';
+          {metrics.map((m, i) => {
+            const memory = memoryOf(m);
+            const ratio = memory !== null && baselineMem !== null ? (memory / baselineMem) * 100 : null;
+            const isCompressed = (m.index_name ?? '').toUpperCase().includes('PQ');
+            const color = INDEX_COLORS[m.index_name ?? ''] || '#3B82F6';
 
             return (
-              <div key={m.index_name} className="space-y-1">
+              <div key={`${m.index_name ?? 'index'}-${i}`} className="space-y-1">
                 <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="font-semibold text-graphite">{m.index_name}</span>
+                  <span className="font-semibold text-graphite">{nameOf(m)}</span>
                   <span className="text-graphite-muted">
-                    {m.memory_kb.toFixed(1)} KB <span className="text-[10px]">({ratio}%)</span>
+                    {fixed(m.memory_kb, 1, ' KB')}
+                    {ratio !== null && <span className="text-[10px]"> ({ratio.toFixed(1)}%)</span>}
                   </span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-surface-subtle border border-border overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-500"
                     style={{
-                      width: `${Math.min(parseFloat(ratio), 100)}%`,
+                      width: `${ratio !== null ? Math.min(ratio, 100) : 0}%`,
                       backgroundColor: isCompressed ? '#10B981' : color,
                     }}
                   />
@@ -181,7 +219,7 @@ export const ParetoChart: React.FC<ParetoChartProps> = ({ metrics }) => {
 
         <div className="p-3 bg-surface-subtle rounded-lg border border-border text-[11px] text-graphite-muted leading-relaxed">
           <strong className="text-graphite font-semibold">Storage Engineering Insight: </strong>
-          While Exact and IVF-Flat store full 32-bit floating-point coordinates, Product Quantization decomposes vectors into 8-bit codebook indices, shrinking resident RAM footprint by up to <strong>95.2%</strong>.
+          While Exact and IVF-Flat store full 32-bit floating-point coordinates, Product Quantization stores 8-bit codebook indices instead. The bars above are the measured index sizes.
         </div>
       </div>
     </div>

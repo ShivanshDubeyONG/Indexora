@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { runBenchmarkSweep, fetchSiftEvidence } from '../api';
 import { BenchmarkSweepResponse, SiftEvidence, DatasetCurrent } from '../types';
 import { ParetoChart } from '../components/ParetoChart';
+import { UNAVAILABLE, fixed, grouped, isMetric, percent, textOr } from '../format';
 import {
   Play,
   BarChart2,
@@ -15,6 +16,11 @@ import {
   SlidersHorizontal,
   RefreshCw
 } from 'lucide-react';
+
+/** Raw float32 bytes per vector (d * 4) over the index's bytes per vector; null without both. */
+function compressionRatio(bytesPerVector: number | null, d: number | null | undefined): number | null {
+  return isMetric(bytesPerVector) && bytesPerVector > 0 && isMetric(d) ? (d * 4) / bytesPerVector : null;
+}
 
 interface BenchmarkStudioViewProps {
   dataset: DatasetCurrent | null;
@@ -65,6 +71,13 @@ export const BenchmarkStudioView: React.FC<BenchmarkStudioViewProps> = ({ datase
       setRunningSweep(false);
     }
   };
+
+  const siftDataset = siftData?.dataset_sift100k ?? null;
+  const recallHeading = isMetric(siftDataset?.k) ? `Recall@${siftDataset?.k}` : 'Recall@k';
+  const compressions = (siftData?.sift100k_ivfpq ?? [])
+    .map((row) => compressionRatio(row.bytes_per_vector, siftDataset?.d))
+    .filter(isMetric);
+  const bestCompression = compressions.length ? Math.max(...compressions) : null;
 
   useEffect(() => {
     if (subTab === 'sift' && !siftData && !loadingSift) {
@@ -386,7 +399,7 @@ export const BenchmarkStudioView: React.FC<BenchmarkStudioViewProps> = ({ datase
             </div>
           ) : siftData ? (
             <div className="space-y-6">
-              {/* Provenance Card */}
+              {/* Provenance Card: values recorded in the baseline run's benchmark_results.json */}
               <div className="bg-surface-card border border-border rounded-xl p-5 shadow-card">
                 <div className="flex items-center gap-2 border-b border-border pb-3 mb-3">
                   <ShieldCheck className="w-4 h-4 text-accent" />
@@ -399,25 +412,27 @@ export const BenchmarkStudioView: React.FC<BenchmarkStudioViewProps> = ({ datase
                   <div className="bg-surface-subtle p-2.5 rounded-lg border border-border">
                     <span className="text-graphite-subtle text-[10px] block">CPU Architecture</span>
                     <span className="text-graphite font-semibold truncate block">
-                      {siftData.provenance.cpu || 'Intel Core / Apple Silicon'}
+                      {textOr(siftData.provenance.cpu)}
                     </span>
                   </div>
                   <div className="bg-surface-subtle p-2.5 rounded-lg border border-border">
                     <span className="text-graphite-subtle text-[10px] block">Environment</span>
                     <span className="text-graphite font-semibold truncate block">
-                      Python {siftData.provenance.python} · NumPy {siftData.provenance.numpy}
+                      Python {textOr(siftData.provenance.python)} · NumPy {textOr(siftData.provenance.numpy)}
                     </span>
                   </div>
                   <div className="bg-surface-subtle p-2.5 rounded-lg border border-border">
                     <span className="text-graphite-subtle text-[10px] block">Git Revision</span>
                     <span className="text-accent font-semibold truncate block">
-                      {siftData.provenance.git_commit.slice(0, 10)}
+                      {textOr(siftData.provenance.git_commit?.slice(0, 10))}
                     </span>
                   </div>
                   <div className="bg-surface-subtle p-2.5 rounded-lg border border-border">
                     <span className="text-graphite-subtle text-[10px] block">SHA-256 Verified Dataset</span>
                     <span className="text-graphite-muted truncate block text-[10px]">
-                      {siftData.provenance.dataset_sift100k_sha256.slice(0, 16)}...
+                      {siftData.provenance.dataset_sift100k_sha256
+                        ? `${siftData.provenance.dataset_sift100k_sha256.slice(0, 16)}...`
+                        : UNAVAILABLE}
                     </span>
                   </div>
                 </div>
@@ -428,10 +443,11 @@ export const BenchmarkStudioView: React.FC<BenchmarkStudioViewProps> = ({ datase
                 <div className="flex items-center justify-between mb-3">
                   <div>
                     <h3 className="font-heading font-bold text-sm text-graphite-dark">
-                      SIFT-100K Standard Benchmark (100,000 Vectors, d=128, Top-10)
+                      SIFT-100K Standard Benchmark ({grouped(siftDataset?.n_base)} Vectors, d={grouped(siftDataset?.d)}, Top-{grouped(siftDataset?.k)})
                     </h3>
                     <p className="text-xs text-graphite-muted">
-                      Canonical evaluation on 10,000 query vectors using pure NumPy vs BLAS GEMM vs IVF-Flat.
+                      Per-query latency over {grouped(siftDataset?.n_queries)} query vectors; QPS is batch throughput.
+                      Exact reference vs BLAS GEMM vs IVF-Flat.
                     </p>
                   </div>
                   <span className="text-xs font-mono px-2 py-0.5 rounded bg-surface-secondary text-graphite border border-border">
@@ -443,40 +459,28 @@ export const BenchmarkStudioView: React.FC<BenchmarkStudioViewProps> = ({ datase
                   <thead>
                     <tr className="border-b border-border text-graphite-muted font-mono bg-surface-subtle/60">
                       <th className="py-2 px-3">Algorithm</th>
-                      <th className="py-2 px-3 text-right">Recall@10</th>
+                      <th className="py-2 px-3 text-right">{recallHeading}</th>
                       <th className="py-2 px-3 text-right">Median Latency</th>
                       <th className="py-2 px-3 text-right">P95 Latency</th>
-                      <th className="py-2 px-3 text-right">QPS</th>
+                      <th className="py-2 px-3 text-right">Batch QPS</th>
                       <th className="py-2 px-3 text-right">Dist Calcs / Query</th>
-                      <th className="py-2 px-3 text-right">Memory (MB)</th>
+                      <th className="py-2 px-3 text-right">Index Memory</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {siftData.sift100k_baseline.map((row: any, idx: number) => (
+                    {siftData.sift100k_baseline.map((row, idx) => (
                       <tr key={idx} className="hover:bg-surface-secondary/40 font-mono">
-                        <td className="py-2.5 px-3 font-semibold text-graphite">
-                          {row.index_name}
-                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-graphite">{row.label}</td>
                         <td className="py-2.5 px-3 text-right font-bold">
-                          <span className={row.recall_at_k >= 0.99 ? 'text-emerald-700' : 'text-accent'}>
-                            {(row.recall_at_k * 100).toFixed(1)}%
+                          <span className={isMetric(row.recall_at_k) && row.recall_at_k >= 0.99 ? 'text-emerald-700' : 'text-accent'}>
+                            {percent(row.recall_at_k)}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3 text-right text-graphite">
-                          {row.median_latency_ms.toFixed(2)} ms
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-graphite">
-                          {row.p95_latency_ms.toFixed(2)} ms
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-bold text-accent">
-                          {row.qps.toLocaleString(undefined, { maximumFractionDigits: 1 })}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-graphite-muted">
-                          {row.distance_computations_per_query.toLocaleString()}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-graphite">
-                          {(row.memory_kb / 1024).toFixed(1)} MB
-                        </td>
+                        <td className="py-2.5 px-3 text-right text-graphite">{fixed(row.median_latency_ms, 2, ' ms')}</td>
+                        <td className="py-2.5 px-3 text-right text-graphite">{fixed(row.p95_latency_ms, 2, ' ms')}</td>
+                        <td className="py-2.5 px-3 text-right font-bold text-accent">{grouped(row.qps)}</td>
+                        <td className="py-2.5 px-3 text-right text-graphite-muted">{grouped(row.distance_computations_per_query)}</td>
+                        <td className="py-2.5 px-3 text-right text-graphite">{fixed(row.index_mem_mib, 2, ' MiB')}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -494,51 +498,39 @@ export const BenchmarkStudioView: React.FC<BenchmarkStudioViewProps> = ({ datase
                       Product Quantization (IVF-PQ) Memory Compression Matrix
                     </h3>
                     <p className="text-xs text-graphite-muted">
-                      100,000 vectors quantized across 8, 16, and 32 sub-vectors. Demonstrates ~20.8x RAM reduction.
+                      {siftData.sift100k_ivfpq.length} recorded configurations. Compression is the raw float32 vector size
+                      (d × 4 bytes) divided by the index's bytes per vector.
                     </p>
                   </div>
                   <span className="text-xs font-mono px-2 py-0.5 rounded bg-accent/10 text-accent font-semibold">
-                    ~20.8x Compression
+                    {isMetric(bestCompression) ? `Up to ${bestCompression.toFixed(1)}x vs raw float32` : `Compression ${UNAVAILABLE}`}
                   </span>
                 </div>
 
                 <table className="w-full text-xs text-left">
                   <thead>
                     <tr className="border-b border-border text-graphite-muted font-mono bg-surface-subtle/60">
-                      <th className="py-2 px-3">Configuration (M, ksub)</th>
-                      <th className="py-2 px-3 text-right">Recall@10</th>
+                      <th className="py-2 px-3">Configuration</th>
+                      <th className="py-2 px-3 text-right">{recallHeading}</th>
                       <th className="py-2 px-3 text-right">Median Latency</th>
-                      <th className="py-2 px-3 text-right">QPS</th>
-                      <th className="py-2 px-3 text-right">Memory (MB)</th>
+                      <th className="py-2 px-3 text-right">Batch QPS</th>
+                      <th className="py-2 px-3 text-right">Index Memory</th>
                       <th className="py-2 px-3 text-right">Compression Ratio</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {siftData.sift100k_ivfpq.map((row: any, idx: number) => {
-                      const compression = (51.2 / ((row.memory_kb || 2500) / 1024)).toFixed(1);
-                      return (
-                        <tr key={idx} className="hover:bg-surface-secondary/40 font-mono">
-                          <td className="py-2.5 px-3 font-semibold text-graphite">
-                            {row.index_name || `IVF-PQ (M=${row.M || 16}, ksub=${row.ksub || 256})`}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-accent">
-                            {((row.recall_at_k || 0.65) * 100).toFixed(1)}%
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-graphite">
-                            {(row.median_latency_ms || 1.8).toFixed(2)} ms
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-graphite font-bold">
-                            {(row.qps || 550).toLocaleString()}
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-graphite">
-                            {((row.memory_kb || 2500) / 1024).toFixed(1)} MB
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-emerald-700">
-                            {compression}x vs Raw float32
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {siftData.sift100k_ivfpq.map((row, idx) => (
+                      <tr key={idx} className="hover:bg-surface-secondary/40 font-mono">
+                        <td className="py-2.5 px-3 font-semibold text-graphite">{row.label}</td>
+                        <td className="py-2.5 px-3 text-right font-bold text-accent">{percent(row.recall_at_k)}</td>
+                        <td className="py-2.5 px-3 text-right text-graphite">{fixed(row.median_latency_ms, 2, ' ms')}</td>
+                        <td className="py-2.5 px-3 text-right text-graphite font-bold">{grouped(row.qps)}</td>
+                        <td className="py-2.5 px-3 text-right text-graphite">{fixed(row.index_mem_mib, 2, ' MiB')}</td>
+                        <td className="py-2.5 px-3 text-right font-bold text-emerald-700">
+                          {fixed(compressionRatio(row.bytes_per_vector, siftDataset?.d), 1, 'x vs raw float32')}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

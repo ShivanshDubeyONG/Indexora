@@ -8,7 +8,6 @@ Serves the React + TypeScript frontend statically when built in production.
 from __future__ import annotations
 
 from dataclasses import asdict
-import csv
 import json
 import os
 from pathlib import Path
@@ -28,6 +27,7 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from indexora.exact import ExactBlasIndex, ExactFlatIndex
+from indexora.sift_evidence import load_sift_evidence
 from indexora.hnsw import HNSWIndex
 from indexora.ivf import IVFFlatIndex
 from indexora.ivfpq import IVFPQIndex
@@ -486,55 +486,11 @@ def run_benchmark_sweep(req: BenchmarkSweepRequest) -> dict[str, Any]:
 
 @app.get("/api/benchmark/sift")
 def get_sift_evidence() -> dict[str, Any]:
-    """Return precomputed, verified canonical SIFT-100K and SIFT-10K benchmark tables and metadata."""
-    evidence: dict[str, Any] = {
-        "provenance": {
-            "platform": "Windows 10 AMD64",
-            "cpu": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
-            "python": "3.10.11",
-            "numpy": "2.2.6 (linked to optimized BLAS)",
-            "git_commit": "c84a3dc",
-            "dataset_sift100k_sha256": "21f66e2975057b5728ba56de1c825bac4f4d89d596609ae985741c6242631816",
-            "queries_sift100k_sha256": "f7fc9be140accdfd64116c2fa2365ecdb69b8f084970c6b0532db5ff79ac8fdc",
-        },
-        "sift100k_baseline": [],
-        "sift100k_ivfpq": [],
-        "sift10k_hnsw": [],
-    }
+    """Precomputed SIFT-100K and SIFT-10K benchmark tables and their recorded provenance.
 
-    def _read_csv(p: Path) -> list[dict[str, Any]]:
-        records: list[dict[str, Any]] = []
-        if not p.exists():
-            return records
-        with open(p, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                parsed: dict[str, Any] = {}
-                for k, v in row.items():
-                    if v is None:
-                        parsed[k] = None
-                        continue
-                    v_str = str(v).strip()
-                    try:
-                        if "." in v_str:
-                            parsed[k] = float(v_str)
-                        else:
-                            parsed[k] = int(v_str)
-                    except ValueError:
-                        parsed[k] = v_str
-                records.append(parsed)
-        return records
-
-    # 1. SIFT-100K Baseline & IVF-Flat
-    evidence["sift100k_baseline"] = _read_csv(Path("results/sift100k_p66/benchmark_summary.csv"))
-
-    # 2. SIFT-100K IVF-PQ
-    evidence["sift100k_ivfpq"] = _read_csv(Path("results/sift100k_ivfpq/benchmark_summary.csv"))
-
-    # 3. SIFT-10K HNSW
-    evidence["sift10k_hnsw"] = _read_csv(Path("results/sift10k_hnsw/benchmark_summary.csv"))
-
-    return evidence
+    Rows keep their CSV columns and gain typed canonical fields; see indexora.sift_evidence.
+    """
+    return load_sift_evidence()
 
 
 @app.get("/api/explorer/pca")

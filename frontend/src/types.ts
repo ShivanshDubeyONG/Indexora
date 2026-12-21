@@ -76,19 +76,37 @@ export interface BenchmarkSweepResponse {
   metrics: BenchmarkMetric[];
 }
 
+/** One row of a precomputed SIFT table. Canonical metrics are a finite number or null (no usable value). */
+export interface SiftMetricRow {
+  index_name: string | null;
+  label: string;
+  recall_at_k: number | null;
+  median_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  qps: number | null;
+  distance_computations_per_query: number | null;
+  index_mem_mib: number | null;
+  memory_kb: number | null;
+  bytes_per_vector: number | null;
+  build_time_sec: number | null;
+  // the CSV's own columns are passed through as well
+  [csvColumn: string]: unknown;
+}
+
 export interface SiftEvidence {
   provenance: {
-    platform: string;
-    cpu: string;
-    python: string;
-    numpy: string;
-    git_commit: string;
-    dataset_sift100k_sha256: string;
-    queries_sift100k_sha256: string;
+    platform: string | null;
+    cpu: string | null;
+    python: string | null;
+    numpy: string | null;
+    git_commit: string | null;
+    dataset_sift100k_sha256: string | null;
+    queries_sift100k_sha256: string | null;
   };
-  sift100k_baseline: any[];
-  sift100k_ivfpq: any[];
-  sift10k_hnsw: any[];
+  dataset_sift100k: { n_base: number | null; n_queries: number | null; d: number | null; k: number | null } | null;
+  sift100k_baseline: SiftMetricRow[];
+  sift100k_ivfpq: SiftMetricRow[];
+  sift10k_hnsw: SiftMetricRow[];
 }
 
 export interface PcaPoint {
